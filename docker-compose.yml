@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  pathway-pipeline:
+    build: .
+    image: iitk-backstory-evaluator
+    container_name: backstory-pipeline
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+    volumes:
+      - ./data:/app/data
+      - ./src:/app/src
+      - ./results:/app/results
+    command: >
+      --story-id large_test
+      --novel novel.txt
+      --backstory backstory.txt
+      --num-claims 8
+      --output-dir results

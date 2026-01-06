@@ -1,0 +1,229 @@
+# System Architecture Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                   BACKSTORY CONSISTENCY EVALUATION SYSTEM                │
+│                   Kharagpur DS Hackathon - Track A                       │
+└─────────────────────────────────────────────────────────────────────────┘
+
+INPUT DATA:
+┌───────────────────┐          ┌────────────────────┐
+│   novel.txt       │          │  backstory.txt     │
+│  (100k+ words)    │          │  (character past)  │
+└─────────┬─────────┘          └─────────┬──────────┘
+          │                              │
+          └──────────────┬───────────────┘
+                         ▼
+
+═══════════════════════════════════════════════════════════════════════════
+STAGE 1: INGEST (ingest.py)
+═══════════════════════════════════════════════════════════════════════════
+┌─────────────────────────────────────────────────────────────────────────┐
+│  📥 Pathway Framework                                                    │
+│                                                                           │
+│  • Load complete novel (no truncation)                                   │
+│  • Load backstory text                                                   │
+│  • Preserve temporal ordering                                            │
+│  • Extract metadata (word count, length)                                 │
+│                                                                           │
+│  Output: full_text, backstory, metadata                                  │
+└─────────────────────────────────────────────────────────────────────────┘
+                         ▼
+
+═══════════════════════════════════════════════════════════════════════════
+STAGE 2: CHUNK (chunk.py)
+═══════════════════════════════════════════════════════════════════════════
+┌─────────────────────────────────────────────────────────────────────────┐
+│  📊 Temporal Chunking Engine                                             │
+│                                                                           │
+│  • Split novel into 800-1200 token chunks                                │
+│  • Assign position_ratio to each chunk (0.0 → 1.0)                       │
+│  • Classify into phases:                                                 │
+│     - EARLY:  position < 0.33                                            │
+│     - MID:    0.33 ≤ position < 0.67                                     │
+│     - LATE:   position ≥ 0.67                                            │
+│  • Maintain 100-token overlap                                            │
+│                                                                           │
+│  Output: List of TemporalChunk objects                                   │
+└─────────────────────────────────────────────────────────────────────────┘
+                         ▼
+
+═══════════════════════════════════════════════════════════════════════════
+STAGE 3: DECOMPOSE (claims.py)
+═══════════════════════════════════════════════════════════════════════════
+┌─────────────────────────────────────────────────────────────────────────┐
+│  🧩 Claim Decomposition (LLM-assisted)                                   │
+│                                                                           │
+│  Backstory → 5-8 Atomic Claims                                           │
+│                                                                           │
+│  Example:                                                                 │
+│  "Marcus was a soldier who lost family"                                  │
+│     ├─ [history] Served in military                                      │
+│     ├─ [skill] Has combat training                                       │
+│     ├─ [trait] Protective of others                                      │
+│     └─ [history] Experienced traumatic loss                              │
+│                                                                           │
+│  Each claim is testable/falsifiable                                      │
+│                                                                           │
+│  Output: List of Claim objects                                           │
+└─────────────────────────────────────────────────────────────────────────┘
+                         ▼
+
+═══════════════════════════════════════════════════════════════════════════
+STAGE 4: RETRIEVE (retrieve.py)
+═══════════════════════════════════════════════════════════════════════════
+┌─────────────────────────────────────────────────────────────────────────┐
+│  🔍 Temporal Evidence Retrieval                                          │
+│                                                                           │
+│  For EACH Claim:                                                          │
+│                                                                           │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                      │
+│  │  EARLY      │  │    MID      │  │   LATE      │                      │
+│  │  Chunks     │  │   Chunks    │  │  Chunks     │                      │
+│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘                      │
+│         │                │                │                              │
+│         └────────────────┼────────────────┘                              │
+│                          ▼                                                │
+│              SentenceTransformers Embeddings                              │
+│              (all-MiniLM-L6-v2)                                           │
+│                          ▼                                                │
+│              Cosine Similarity Ranking                                    │
+│                          ▼                                                │
+│              Top-k chunks per phase                                       │
+│                                                                           │
+│  Output: claim-evidence pairs                                            │
+└─────────────────────────────────────────────────────────────────────────┘
+                         ▼
+
+═══════════════════════════════════════════════════════════════════════════
+STAGE 5: EVALUATE (score.py)
+═══════════════════════════════════════════════════════════════════════════
+┌─────────────────────────────────────────────────────────────────────────┐
+│  ⚖️  LLM Judge (GPT-4o-mini)                                              │
+│                                                                           │
+│  For each (Claim, Evidence) pair:                                        │
+│                                                                           │
+│  Input to LLM:                                                            │
+│    • Claim text                                                           │
+│    • Evidence passages                                                    │
+│    • Narrative phase (early/mid/late)                                    │
+│                                                                           │
+│  LLM Output (structured):                                                 │
+│    VERDICT: [SUPPORT / NEUTRAL / CONTRADICT]                             │
+│    CONFIDENCE: [0.0 - 1.0]                                                │
+│    REASONING: [One sentence explanation]                                 │
+│                                                                           │
+│  ⚠️  LLM used ONLY for evaluation, NOT generation                         │
+│                                                                           │
+│  Output: List of EvidenceScore objects                                   │
+└─────────────────────────────────────────────────────────────────────────┘
+                         ▼
+
+═══════════════════════════════════════════════════════════════════════════
+STAGE 6: DECIDE (decide.py)
+═══════════════════════════════════════════════════════════════════════════
+┌─────────────────────────────────────────────────────────────────────────┐
+│  🎯 Constraint Satisfaction Logic                                        │
+│                                                                           │
+│  Decision Rules (applied in order):                                      │
+│                                                                           │
+│  1. Strong Contradiction?                                                 │
+│     └─ Any CONTRADICT with confidence ≥ 0.7                              │
+│        → OUTPUT: 0 (INCONSISTENT)                                        │
+│                                                                           │
+│  2. Multiple Weak Contradictions?                                        │
+│     └─ Count(CONTRADICT) ≥ 2                                             │
+│        → OUTPUT: 0 (INCONSISTENT)                                        │
+│                                                                           │
+│  3. Late-Phase Contradiction?                                            │
+│     └─ Any CONTRADICT in late phase                                      │
+│        → OUTPUT: 0 (INCONSISTENT)                                        │
+│        (Accumulated constraints violated)                                │
+│                                                                           │
+│  4. Otherwise                                                             │
+│     └─ No impossibilities found                                          │
+│        → OUTPUT: 1 (CONSISTENT)                                          │
+│                                                                           │
+│  Philosophy: One impossibility falsifies the backstory                   │
+│                                                                           │
+│  Output: Binary decision + explanation                                   │
+└─────────────────────────────────────────────────────────────────────────┘
+                         ▼
+
+═══════════════════════════════════════════════════════════════════════════
+OUTPUT
+═══════════════════════════════════════════════════════════════════════════
+┌─────────────────────────────────────────────────────────────────────────┐
+│  📤 Results                                                               │
+│                                                                           │
+│  results.csv:                                                             │
+│  ┌─────────────────────────────┐                                         │
+│  │ story_id    │  prediction   │                                         │
+│  ├─────────────────────────────┤                                         │
+│  │ story_001   │      1        │  ← CONSISTENT                           │
+│  │ story_002   │      0        │  ← INCONSISTENT                         │
+│  └─────────────────────────────┘                                         │
+│                                                                           │
+│  story_001_details.json:                                                 │
+│  {                                                                        │
+│    "decision": "1",                                                       │
+│    "reason": "No contradictions found",                                  │
+│    "claims": [...],                                                       │
+│    "evaluations": [...],                                                 │
+│    "contradictions": []                                                  │
+│  }                                                                        │
+└─────────────────────────────────────────────────────────────────────────┘
+
+
+═══════════════════════════════════════════════════════════════════════════
+KEY TECHNICAL COMPONENTS
+═══════════════════════════════════════════════════════════════════════════
+
+┌──────────────────┬────────────────────────────────────────────────────┐
+│ Component        │ Technology                                         │
+├──────────────────┼────────────────────────────────────────────────────┤
+│ Ingestion        │ Pathway Framework (streaming data)                 │
+│ Chunking         │ Tiktoken (token counting)                          │
+│ Embeddings       │ SentenceTransformers (all-MiniLM-L6-v2)            │
+│ Vector Ops       │ NumPy, scikit-learn                                │
+│ LLM Judge        │ OpenAI GPT-4o-mini (structured evaluation)         │
+│ Decision Logic   │ Pure Python (deterministic rules)                  │
+│ Output           │ Pandas (CSV generation)                            │
+└──────────────────┴────────────────────────────────────────────────────┘
+
+
+═══════════════════════════════════════════════════════════════════════════
+INFORMATION FLOW
+═══════════════════════════════════════════════════════════════════════════
+
+Novel Text (100k+ words)
+    ↓
+127 Chunks × (text, position_ratio, phase)
+    ↓
+8 Claims × (claim_text, claim_type)
+    ↓
+8 Claims × 3 Phases × 3 Evidence chunks = 72 evaluations
+    ↓
+72 Verdicts × (SUPPORT/NEUTRAL/CONTRADICT, confidence)
+    ↓
+Constraint Logic
+    ↓
+1 Binary Decision (0 or 1)
+
+
+═══════════════════════════════════════════════════════════════════════════
+DESIGN PRINCIPLES
+═══════════════════════════════════════════════════════════════════════════
+
+✓ Temporal Reasoning      │ Track evidence across narrative time
+✓ Constraint Satisfaction │ Logical impossibility, not similarity
+✓ Explainability          │ Every decision is traceable
+✓ Modularity              │ 6 independent, testable stages
+✓ Determinism             │ Same input → same output
+✓ No Truncation           │ Full novel processed
+✓ Production Ready        │ Error handling, logging, docs
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+```
